@@ -4,7 +4,8 @@ use chrono::{DateTime, Utc};
 use colored::Colorize;
 use regex::Regex;
 
-use crate::models::{FormattedComment, FormattedPost, FormattedUser, UserComment};
+use crate::models::{FormattedComment, FormattedPost, FormattedUser, SavedItem, UserComment};
+use crate::output::outln;
 
 // Reddit embeds flair emoji in link_flair_text as `:name:` placeholders
 // (e.g. "Doomsday :Doomsday:"). Requiring a leading letter keeps text such as
@@ -12,7 +13,7 @@ use crate::models::{FormattedComment, FormattedPost, FormattedUser, UserComment}
 static FLAIR_EMOJI_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r":[A-Za-z][A-Za-z0-9_-]*:").unwrap());
 
-fn sanitize(input: &str) -> String {
+pub fn sanitize(input: &str) -> String {
     let mut result = String::with_capacity(input.len());
     let mut chars = input.chars().peekable();
     while let Some(c) = chars.next() {
@@ -152,46 +153,92 @@ fn post_meta(post: &FormattedPost) -> String {
     meta
 }
 
+/// A numbered post: title, meta line and link.
+fn post_entry(number: usize, post: &FormattedPost) -> String {
+    format!(
+        "{} {}\n    {}\n    {}",
+        format!("[{}]", number).dimmed(),
+        sanitize(&post.title).bold(),
+        post_meta(post),
+        sanitize(&post.permalink).blue(),
+    )
+}
+
+/// A numbered comment: like a post, headed by the title of its thread and
+/// followed by the comment text.
+fn comment_entry(number: usize, comment: &UserComment) -> String {
+    let mut entry = format!(
+        "{} Re: {}\n    {} | {} | {} | {}\n    {}",
+        format!("[{}]", number).dimmed(),
+        sanitize(&comment.link_title).bold(),
+        format!("r/{}", sanitize(&comment.subreddit)).cyan(),
+        format!("u/{}", sanitize(&comment.author)).yellow(),
+        format!("{} pts", format_number(comment.score)).green(),
+        format_time_ago(comment.created_utc).dimmed(),
+        sanitize(&comment.permalink).blue(),
+    );
+    for line in comment.body.lines() {
+        entry.push_str("\n    ");
+        entry.push_str(&sanitize(line));
+    }
+    entry
+}
+
 pub fn print_posts_list(posts: &[FormattedPost]) {
     if posts.is_empty() {
-        println!("{}", "No posts found.".dimmed());
+        outln!("{}", "No posts found.".dimmed());
         return;
     }
     for (i, post) in posts.iter().enumerate() {
-        println!(
-            "{} {}",
-            format!("[{}]", i + 1).dimmed(),
-            sanitize(&post.title).bold()
-        );
-        println!("    {}", post_meta(post));
-        println!("    {}", post.permalink.blue());
+        outln!("{}", post_entry(i + 1, post));
         if i < posts.len() - 1 {
-            println!();
+            outln!();
         }
     }
 }
 
+/// Numbered entries separated by a blank line.
+fn saved_list(items: &[SavedItem]) -> String {
+    let entries: Vec<String> = items
+        .iter()
+        .enumerate()
+        .map(|(i, item)| match item {
+            SavedItem::Post(post) => post_entry(i + 1, post),
+            SavedItem::Comment(comment) => comment_entry(i + 1, comment),
+        })
+        .collect();
+    entries.join("\n\n")
+}
+
+pub fn print_saved(items: &[SavedItem], empty_message: &str) {
+    if items.is_empty() {
+        outln!("{}", empty_message.dimmed());
+    } else {
+        outln!("{}", saved_list(items));
+    }
+}
+
 pub fn print_post_detail(post: &FormattedPost, comments: &[FormattedComment]) {
-    println!("{}", sanitize(&post.title).bold());
-    println!("{}", post_meta(post));
-    println!("{}", post.permalink.blue());
+    outln!("{}", sanitize(&post.title).bold());
+    outln!("{}", post_meta(post));
+    outln!("{}", sanitize(&post.permalink).blue());
 
     if let Some(ref text) = post.selftext {
-        println!();
-        println!("{}", sanitize(text));
+        outln!();
+        outln!("{}", sanitize(text));
     }
 
     if !comments.is_empty() {
-        println!();
-        println!("{}", "--- Comments ---".bold());
-        println!();
+        outln!();
+        outln!("{}", "--- Comments ---".bold());
+        outln!();
         print_comment_tree(comments);
     }
 }
 
 pub fn print_comments(comments: &[FormattedComment]) {
     if comments.is_empty() {
-        println!("{}", "No comments found.".dimmed());
+        outln!("{}", "No comments found.".dimmed());
         return;
     }
     print_comment_tree(comments);
@@ -205,7 +252,7 @@ fn print_comment_tree(comments: &[FormattedComment]) {
 
 fn print_single_comment(comment: &FormattedComment) {
     let indent = "  ".repeat(comment.depth as usize);
-    println!(
+    outln!(
         "{}{} | {} | {}",
         indent,
         format!("u/{}", sanitize(&comment.author)).yellow(),
@@ -213,9 +260,9 @@ fn print_single_comment(comment: &FormattedComment) {
         format_time_ago(comment.created_utc).dimmed(),
     );
     for line in comment.body.lines() {
-        println!("{}{}", indent, sanitize(line));
+        outln!("{}{}", indent, sanitize(line));
     }
-    println!();
+    outln!();
 
     if let Some(ref replies) = comment.replies {
         for reply in replies {
@@ -229,8 +276,8 @@ pub fn print_user(
     posts: Option<&[FormattedPost]>,
     comments: Option<&[UserComment]>,
 ) {
-    println!("{}", format!("u/{}", sanitize(&user.name)).bold());
-    println!(
+    outln!("{}", format!("u/{}", sanitize(&user.name)).bold());
+    outln!(
         "Account age: {} | Link karma: {} | Comment karma: {}",
         format_time_ago(user.created_utc),
         format_number(user.link_karma).green(),
@@ -238,28 +285,28 @@ pub fn print_user(
     );
 
     if let Some(posts) = posts {
-        println!();
-        println!("{}", "--- Recent Posts ---".bold());
-        println!();
+        outln!();
+        outln!("{}", "--- Recent Posts ---".bold());
+        outln!();
         print_posts_list(posts);
     }
 
     if let Some(comments) = comments {
-        println!();
-        println!("{}", "--- Recent Comments ---".bold());
-        println!();
+        outln!();
+        outln!("{}", "--- Recent Comments ---".bold());
+        outln!();
         for comment in comments {
-            println!(
+            outln!(
                 "in {} | {} | {}",
                 format!("r/{}", sanitize(&comment.subreddit)).cyan(),
                 format!("{} pts", format_number(comment.score)).green(),
                 format_time_ago(comment.created_utc).dimmed(),
             );
-            println!("  Re: {}", sanitize(&comment.link_title).dimmed());
+            outln!("  Re: {}", sanitize(&comment.link_title).dimmed());
             for line in comment.body.lines() {
-                println!("  {}", sanitize(line));
+                outln!("  {}", sanitize(line));
             }
-            println!();
+            outln!();
         }
     }
 }
@@ -345,5 +392,79 @@ mod tests {
             post_meta(&post_with_flair(None)),
             "r/rust | u/alice | 1,234 pts (95%) | 56 comments | 2h ago"
         );
+    }
+
+    fn comment() -> UserComment {
+        UserComment {
+            id: "def456".into(),
+            author: "bob".into(),
+            body: "First line\n\nSecond line".into(),
+            score: 1042,
+            subreddit: "rust".into(),
+            created_utc: Utc::now().timestamp() as f64 - 7200.0,
+            link_title: "Thread".into(),
+            permalink: "https://reddit.com/r/rust/comments/abc123/thread/def456/".into(),
+        }
+    }
+
+    #[test]
+    fn post_entry_layout() {
+        colored::control::set_override(false);
+        assert_eq!(
+            post_entry(1, &post_with_flair(None)),
+            "[1] t\n    \
+             r/rust | u/alice | 1,234 pts (95%) | 56 comments | 2h ago\n    \
+             https://reddit.com/r/rust/comments/abc123/t/"
+        );
+    }
+
+    #[test]
+    fn comment_entry_layout_keeps_the_full_body() {
+        colored::control::set_override(false);
+        assert_eq!(
+            comment_entry(2, &comment()),
+            "[2] Re: Thread\n    \
+             r/rust | u/bob | 1,042 pts | 2h ago\n    \
+             https://reddit.com/r/rust/comments/abc123/thread/def456/\n    \
+             First line\n    \n    Second line"
+        );
+    }
+
+    #[test]
+    fn saved_list_numbers_posts_and_comments_together() {
+        colored::control::set_override(false);
+        let items = [
+            SavedItem::Post(post_with_flair(None)),
+            SavedItem::Comment(comment()),
+        ];
+        assert_eq!(
+            saved_list(&items),
+            format!(
+                "{}\n\n{}",
+                post_entry(1, &post_with_flair(None)),
+                comment_entry(2, &comment())
+            )
+        );
+    }
+
+    #[test]
+    fn saved_entries_are_sanitized_in_every_field() {
+        colored::control::set_override(false);
+        let evil = "a\x1b[31mb\x1b]0;x\x07c\r".to_string();
+        let mut post = post_with_flair(None);
+        post.title = evil.clone();
+        post.author = evil.clone();
+        post.subreddit = evil.clone();
+        post.permalink = evil.clone();
+        let mut comment = comment();
+        comment.link_title = evil.clone();
+        comment.author = evil.clone();
+        comment.subreddit = evil.clone();
+        comment.permalink = evil.clone();
+        comment.body = evil;
+        for (entry, fields) in [(post_entry(1, &post), 4), (comment_entry(1, &comment), 5)] {
+            assert!(!entry.contains(['\x1b', '\x07', '\r']), "{entry:?}");
+            assert_eq!(entry.matches("abc").count(), fields, "{entry:?}");
+        }
     }
 }

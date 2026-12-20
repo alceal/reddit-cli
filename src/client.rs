@@ -92,6 +92,10 @@ impl RedditClient {
         })
     }
 
+    pub fn username(&self) -> &str {
+        &self.username
+    }
+
     async fn get_token(&self) -> Result<zeroize::Zeroizing<String>> {
         let mut cache = self.token_cache.lock().await;
 

@@ -2,10 +2,16 @@ mod client;
 mod commands;
 mod format;
 mod models;
+mod output;
 mod validation;
 
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
+
+use commands::saved::Query;
+use format::sanitize;
+use output::errln;
+use validation::validate_subreddit;
 
 fn load_env() {
     // CWD .env first (preserves dev workflow), then ~/.config/reddit-cli/.env
@@ -64,6 +70,27 @@ enum Commands {
         #[arg(short, long, default_value = "all", value_parser = clap::builder::PossibleValuesParser::new(["hour", "day", "week", "month", "year", "all"]))]
         time: String,
     },
+    /// List or search your saved posts and comments
+    ///
+    /// Without a query, lists the items you saved most recently. With one, lists
+    /// those that contain every word of it, in any order, in their title, body,
+    /// subreddit or author. Case is ignored and parts of words match too.
+    Saved {
+        /// Words to look for, leave out to list your most recent saved items
+        query: Option<Query>,
+        /// Only items saved from this subreddit
+        #[arg(short = 'r', long, value_parser = validate_subreddit)]
+        subreddit: Option<String>,
+        /// Only saved posts
+        #[arg(long, conflicts_with = "comments")]
+        posts: bool,
+        /// Only saved comments
+        #[arg(long)]
+        comments: bool,
+        /// Number of results (1-100)
+        #[arg(short, long, default_value_t = 25, value_parser = clap::value_parser!(u32).range(1..=100))]
+        limit: u32,
+    },
     /// Get post details with comments
     Post {
         /// Post ID or full Reddit URL
@@ -107,7 +134,7 @@ async fn main() {
     let client = match client::RedditClient::new() {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("Error: {}", e);
+            errln!("Error: {}", sanitize(&e.to_string()));
             std::process::exit(1);
         }
     };
@@ -129,6 +156,13 @@ async fn main() {
             commands::search::execute(&client, &query, subreddit.as_deref(), &sort, limit, &time)
                 .await
         }
+        Commands::Saved {
+            query,
+            subreddit,
+            posts,
+            comments,
+            limit,
+        } => commands::saved::execute(&client, query, subreddit, posts, comments, limit).await,
         Commands::Post {
             post_id,
             depth,
@@ -147,7 +181,72 @@ async fn main() {
     };
 
     if let Err(e) = result {
-        eprintln!("Error: {}", e);
+        errln!("Error: {}", sanitize(&e.to_string()));
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(args: &[&str]) -> Result<Cli, clap::Error> {
+        Cli::try_parse_from(["reddit-cli", "saved"].iter().chain(args))
+    }
+
+    #[test]
+    fn saved_lists_the_25_most_recent_items_by_default() {
+        assert!(matches!(
+            parse(&[]).unwrap().command,
+            Commands::Saved {
+                query: None,
+                subreddit: None,
+                posts: false,
+                comments: false,
+                limit: 25,
+            }
+        ));
+    }
+
+    #[test]
+    fn saved_accepts_a_query_with_filters() {
+        let cli = parse(&["tokio", "-r", "r/rust", "--comments", "-l", "100"]).unwrap();
+        let Commands::Saved {
+            query,
+            subreddit,
+            comments,
+            limit,
+            ..
+        } = cli.command
+        else {
+            panic!("expected saved");
+        };
+        assert!(query.is_some() && comments);
+        assert_eq!((subreddit.as_deref(), limit), (Some("rust"), 100));
+        assert!(matches!(
+            parse(&["--posts"]).unwrap().command,
+            Commands::Saved {
+                posts: true,
+                comments: false,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn saved_rejects_bad_arguments() {
+        let bad: [&[&str]; 8] = [
+            &["--posts", "--comments"],
+            &["--comments", "--posts"],
+            &["--limit", "0"],
+            &["--limit", "101"],
+            &["-r", "no such sub"],
+            &[" "],
+            &["--sort", "new"],
+            &["two", "words"],
+        ];
+        for args in bad {
+            assert!(parse(args).is_err(), "{args:?}");
+        }
     }
 }

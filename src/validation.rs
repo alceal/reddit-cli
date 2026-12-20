@@ -3,8 +3,10 @@ use std::sync::LazyLock;
 use anyhow::{Result, bail};
 use regex::Regex;
 
+// The second form is a user profile (`u_` and the username), which Reddit also
+// treats as a subreddit. It can be longer and can contain hyphens.
 static SUBREDDIT_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^[a-zA-Z0-9_]{1,21}$").unwrap());
+    LazyLock::new(|| Regex::new(r"^(?:[a-zA-Z0-9_]{1,21}|u_[a-zA-Z0-9_\-]{3,20})$").unwrap());
 
 static USERNAME_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[a-zA-Z0-9_\-]{3,20}$").unwrap());
@@ -69,4 +71,34 @@ pub fn extract_post_id(input: &str) -> Result<ExtractedPost> {
         subreddit: None,
         post_id,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn subreddits_and_profiles_are_valid() {
+        let longest_profile = format!("u_{}", "a".repeat(20));
+        for name in [
+            "rust",
+            "r/rust",
+            "u_some-name",
+            "r/u_some-name",
+            &longest_profile,
+        ] {
+            assert!(validate_subreddit(name).is_ok(), "{name}");
+        }
+        for name in [
+            "",
+            "some-name",
+            "a/b",
+            "u_a/b",
+            "u_../x",
+            "a b",
+            &"a".repeat(22),
+        ] {
+            assert!(validate_subreddit(name).is_err(), "{name}");
+        }
+    }
 }

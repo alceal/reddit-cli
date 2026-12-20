@@ -1,4 +1,5 @@
 use serde::Deserialize;
+use serde_json::Value;
 
 // Reddit API listing wrapper
 
@@ -9,6 +10,8 @@ pub struct Listing<T> {
 
 #[derive(Debug, Deserialize)]
 pub struct ListingData<T> {
+    /// Cursor of the next page, `None` on the last one.
+    pub after: Option<String>,
     pub children: Vec<Thing<T>>,
 }
 
@@ -87,22 +90,26 @@ pub struct RawUser {
 #[serde(default)]
 pub struct RawUserComment {
     pub id: String,
+    pub author: Option<String>,
     pub body: String,
     pub score: i64,
     pub subreddit: String,
     pub created_utc: f64,
     pub link_title: String,
+    pub permalink: Option<String>,
 }
 
 impl Default for RawUserComment {
     fn default() -> Self {
         Self {
             id: String::new(),
+            author: None,
             body: String::new(),
             score: 0,
             subreddit: String::new(),
             created_utc: 0.0,
             link_title: String::new(),
+            permalink: None,
         }
     }
 }
@@ -155,11 +162,40 @@ pub struct FormattedUser {
 #[allow(dead_code)]
 pub struct UserComment {
     pub id: String,
+    pub author: String,
     pub body: String,
     pub score: i64,
     pub subreddit: String,
     pub created_utc: f64,
     pub link_title: String,
+    pub permalink: String,
+}
+
+/// One entry of the saved listing, which mixes posts and comments.
+#[derive(Debug)]
+pub enum SavedItem {
+    Post(FormattedPost),
+    Comment(UserComment),
+}
+
+impl SavedItem {
+    /// `None` for an unknown kind or an unexpected shape, so that one odd item
+    /// does not fail the whole page.
+    pub fn from_thing(mut thing: Thing<Value>) -> Option<Self> {
+        // `#[serde(default)]` covers missing keys but not nulls.
+        if let Some(fields) = thing.data.as_object_mut() {
+            fields.retain(|_, value| !value.is_null());
+        }
+        match thing.kind.as_str() {
+            "t3" => serde_json::from_value::<RawPost>(thing.data)
+                .ok()
+                .map(|raw| Self::Post(raw.into())),
+            "t1" => serde_json::from_value::<RawUserComment>(thing.data)
+                .ok()
+                .map(|raw| Self::Comment(raw.into())),
+            _ => None,
+        }
+    }
 }
 
 // Conversions
@@ -202,11 +238,13 @@ impl From<RawUserComment> for UserComment {
     fn from(raw: RawUserComment) -> Self {
         Self {
             id: raw.id,
+            author: raw.author.unwrap_or_default(),
             body: raw.body,
             score: raw.score,
             subreddit: raw.subreddit,
             created_utc: raw.created_utc,
             link_title: raw.link_title,
+            permalink: format!("https://reddit.com{}", raw.permalink.unwrap_or_default()),
         }
     }
 }
@@ -282,6 +320,63 @@ mod tests {
     fn post_from(json: &str) -> FormattedPost {
         let raw: RawPost = serde_json::from_str(json).unwrap();
         raw.into()
+    }
+
+    fn saved_from(json: &str) -> Option<SavedItem> {
+        SavedItem::from_thing(serde_json::from_str(json).unwrap())
+    }
+
+    #[test]
+    fn listing_cursor_is_read_when_string_null_or_missing() {
+        let after = |json: &str| {
+            serde_json::from_str::<Listing<Value>>(json)
+                .unwrap()
+                .data
+                .after
+        };
+        assert_eq!(
+            after(r#"{"data": {"children": [], "after": "t3_a"}}"#).as_deref(),
+            Some("t3_a")
+        );
+        assert_eq!(after(r#"{"data": {"children": [], "after": null}}"#), None);
+        assert_eq!(after(r#"{"data": {"children": []}}"#), None);
+    }
+
+    #[test]
+    fn saved_item_follows_the_kind() {
+        let post = r#"{"kind": "t3", "data": {"title": "t", "permalink": "/r/a/comments/1/t/"}}"#;
+        let Some(SavedItem::Post(post)) = saved_from(post) else {
+            panic!("expected a post");
+        };
+        assert_eq!(post.permalink, "https://reddit.com/r/a/comments/1/t/");
+
+        let comment = r#"{"kind": "t1", "data": {"author": "bob", "link_title": "t",
+            "permalink": "/r/a/comments/1/t/2/", "replies": ""}}"#;
+        let Some(SavedItem::Comment(comment)) = saved_from(comment) else {
+            panic!("expected a comment");
+        };
+        assert_eq!(comment.author, "bob");
+        assert_eq!(comment.permalink, "https://reddit.com/r/a/comments/1/t/2/");
+    }
+
+    #[test]
+    fn saved_item_tolerates_nulls_but_not_wrong_shapes() {
+        let nulls = r#"{"kind": "t3", "data": {"title": null, "score": null, "author": "a"}}"#;
+        assert!(matches!(saved_from(nulls), Some(SavedItem::Post(p)) if p.author == "a"));
+        for odd in [
+            r#"{"kind": "t5", "data": {}}"#,
+            r#"{"kind": "t3", "data": {"score": "many"}}"#,
+            r#"{"kind": "t1", "data": null}"#,
+        ] {
+            assert!(saved_from(odd).is_none(), "{odd}");
+        }
+    }
+
+    #[test]
+    fn null_author_does_not_break_user_comments() {
+        let raw: RawUserComment =
+            serde_json::from_str(r#"{"author": null, "permalink": null}"#).unwrap();
+        assert_eq!(UserComment::from(raw).author, "");
     }
 
     #[test]

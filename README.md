@@ -6,11 +6,11 @@
   <a href="https://crates.io/crates/reddit-cli"><img src="https://img.shields.io/crates/d/reddit-cli" alt="Downloads"></a>
 </p>
 
-A command-line interface for browsing Reddit, built in Rust. Provides five commands for browsing subreddits, searching posts, reading post details with comment trees, viewing user profiles, and fetching comments.
+A command-line interface for browsing Reddit, built in Rust. Provides six commands for browsing subreddits, searching posts, listing and searching your saved items, reading post details with comment trees, viewing user profiles, and fetching comments.
 
 ## Prerequisites
 
-- [Rust](https://www.rust-lang.org/tools/install) (1.80+ for `LazyLock` support)
+- [Rust](https://www.rust-lang.org/tools/install) (1.88+)
 - A Reddit account
 - Reddit API credentials (OAuth2 "script" app)
 
@@ -138,6 +138,42 @@ reddit-cli search "error handling" --subreddit rust --sort top --limit 10
 reddit-cli search "release" --subreddit linux --time week
 ```
 
+### Saved Items
+
+List the posts and comments you have saved, or search them.
+
+```bash
+reddit-cli saved [query] [OPTIONS]
+```
+
+| Option | Short | Default | Description |
+|--------|-------|---------|-------------|
+| `--subreddit` | `-r` | | Only items saved from this subreddit |
+| `--posts` | | `false` | Only saved posts (cannot be combined with `--comments`) |
+| `--comments` | | `false` | Only saved comments (cannot be combined with `--posts`) |
+| `--limit` | `-l` | `25` | Number of results (1-100) |
+
+Without a query, the items you saved most recently are listed. With one, only those that contain every word of it in their title, body, subreddit or author:
+
+- Case is ignored, words can be in any order, and parts of words match too (`rust` also finds `trust`). Double quotes are ignored, there is no exact phrase search.
+- The title of a comment is that of the post it belongs to.
+- The most recently saved items come first. The age shown is that of the post or comment, not of the save.
+
+**Examples:**
+
+```bash
+# Most recently saved posts and comments
+reddit-cli saved
+
+# Search everything you saved
+reddit-cli saved "async runtime"
+
+# Saved comments from one subreddit that mention tokio
+reddit-cli saved tokio --subreddit rust --comments
+```
+
+> **Note:** Reddit lists only about the 1000 most recent saves, so older ones may be missing. A note on stderr says so when a search read enough items to have reached that limit. With `--posts` or `--comments` there is no note if 100 or fewer items were read, even though the limit may apply. Searching with each of the two separately may reach more of your older saves.
+
 ### View a Post
 
 Get a post's full details including its comment tree.
@@ -233,6 +269,16 @@ Posts are displayed as a numbered list with metadata:
 
 The trailing `[flair]` appears only when the post has a flair. Flair emoji
 placeholders such as `:Doomsday:` are removed from the text.
+
+`saved` lists posts in the same way. Saved comments show the title of their post
+after `Re:`, and the comment text below the link:
+
+```
+[2] Re: Title of the post
+    r/subreddit | u/author | 42 pts | 3h ago
+    https://reddit.com/r/subreddit/comments/abc123/title/def456/
+    Comment body text...
+```
 
 Comments are displayed as an indented tree:
 

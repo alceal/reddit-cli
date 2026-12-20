@@ -1,5 +1,18 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- `saved` command to list your saved posts and comments or search them by title, body, subreddit and author, with `--subreddit`, `--posts`, `--comments` and `--limit`. Reddit lists only about the 1000 most recent saves, and a note on stderr appears when a search read enough items to have reached that limit (#2, thanks @emk2203)
+
+### Fixed
+- Commands no longer panic when their output is cut short, as in `reddit-cli saved | head`
+- Every user profile is accepted as a subreddit, including those with a hyphen or a 20 character username (`u_some-name`)
+- README gives the Rust version the code needs (1.88)
+
+### Security
+- Post links and error messages are sanitized before printing, like other API fields
+
 ## [0.2.3] - 2026-10-08
 
 ### Added
