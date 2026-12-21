@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.3.0] - 2026-12-21
 
 ### Added
 - `saved` command to list your saved posts and comments or search them by title, body, subreddit and author, with `--subreddit`, `--posts`, `--comments` and `--limit`. Reddit lists only about the 1000 most recent saves, and a note on stderr appears when a search read enough items to have reached that limit (#2, thanks @emk2203)
